@@ -79,6 +79,9 @@ stderr. JSON preserves the existing final risk rating and full Markdown
 evidence; it does not sanitize the report for public sharing. See the
 [JSON schema and coverage boundaries](./docs/json-report.md).
 
+On macOS, [compare direct and Magpie connectivity](./docs/examples/magpie/README.md)
+using one local fixture. The example pairs each client result with the request the upstream received.
+
 ## When to Use It
 
 - You use a third-party AI API relay, mirror, gateway, or LLM proxy.
