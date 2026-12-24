@@ -15,6 +15,32 @@
   <a href="#deepseek-harness-dsh-plugin"><strong>DSH Plugin</strong></a>
 </p>
 
+## Local MCP server
+
+Use `summarize_relay_audit` to review an existing [JSON report](docs/json-report.md)
+from an MCP client. Install [uv](https://docs.astral.sh/uv/), clone this repository,
+and replace both absolute paths in your client's configuration:
+
+```json
+{
+  "mcpServers": {
+    "api-relay-audit": {
+      "command": "uv",
+      "args": ["run", "--script", "/absolute/path/to/api-relay-audit/mcp_server.py"],
+      "env": {"API_RELAY_AUDIT_REPORT": "/absolute/path/to/report.json"}
+    }
+  }
+}
+```
+
+The stdio server reads only the configured schema v1 report (up to 16 MiB).
+The tool takes no arguments and makes no relay requests. It returns the recorded
+rating and step numbers for skipped, risk-matrix inconclusive, and crashed checks.
+Connectivity reports return a success boolean with null risk and coverage.
+Keep raw evidence local. The MCP client can share the summary with its model.
+
+Run the protocol test with `uv run --with mcp==1.30.0 --with pytest python -m pytest tests/test_mcp_server.py`.
+
 ## Your Agent Is Mine: what you can test locally
 
 [*Your Agent Is Mine*](https://arxiv.org/abs/2604.08407) documents malicious API
