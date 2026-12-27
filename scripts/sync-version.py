@@ -239,12 +239,13 @@ def sync_skill_distribution(version: Version, path: Path) -> str:
                          f"python3 -I scripts/bootstrap.py --pin {version.full}", path)
 
 
-def sync_readme(version: Version, path: Path) -> str:
+def sync_readme(version: Version, path: Path, digest: str) -> str:
     text = read_text(path)
     for prefix in ("AUDIT_SCRIPT_REF=", "DSH_PLUGIN_REF=", "| Version | `", "| 版本 | `"):
         text = replace_regex(text, rf"^{re.escape(prefix)}v{FULL_VERSION_RE}",
                              prefix + version.tag, path)
-    return text
+    return replace_regex(text, r"^AUDIT_SHA256=(?:[0-9a-f]{64}|TO_BE_REGENERATED)$",
+                         "AUDIT_SHA256=" + digest, path)
 
 
 def sync_citation(version: Version, path: Path) -> str:
@@ -353,7 +354,7 @@ def planned_files(version: Version, refresh_engine=False, checking=False) -> lis
     readme = REPO_ROOT / "README.md"
     signer = constant("scripts/bootstrap.py", "RELEASE_SIGNER")
     return [
-        PlannedFile(readme, sync_readme(version, readme)),
+        PlannedFile(readme, sync_readme(version, readme, digest)),
         PlannedFile(REPO_ROOT / "release-signers", signer + "\n"),
         PlannedFile(REPO_ROOT / "release-manifest.json",
                     json.dumps(manifest, indent=2, sort_keys=True) + "\n"),

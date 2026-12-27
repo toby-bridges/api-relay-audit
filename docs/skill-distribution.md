@@ -14,8 +14,8 @@ safety claim.
 
 All retained integration files must stay aligned with the current audit surface:
 
-- version `2.6.0`
-- audit script ref `v2.6.0`
+- version `2.6.1`
+- audit script ref `v2.6.1`
 - 14 audit steps
 - local-first execution
 - API key not repeated in chat, logs, filenames, or public comments
@@ -44,7 +44,7 @@ Skill use its temporary `bootstrap.py` path in place of `scripts/bootstrap.py`.
 python3 -I scripts/bootstrap.py
 python3 -I scripts/bootstrap.py --check-updates
 python3 -I scripts/bootstrap.py --update
-python3 -I scripts/bootstrap.py --pin 2.6.0
+python3 -I scripts/bootstrap.py --pin 2.6.1
 ```
 
 The default prints a verified local script path. It prefers the highest accepted
@@ -69,6 +69,18 @@ MCP is a local report reader. Compare its file with `mcp_sha256` in the verified
 manifest and call `get_version` after restarting it. Use `check_compatibility`
 before summarizing a report. Updating the engine leaves MCP installations untouched.
 
+## TLS and installation
+
+Use a trusted checkout of the intended release for an operator-managed install.
+For Hermes, copy only `skills/api-relay-audit/SKILL.md` to the agent's local
+skills directory after verifying the release source. The Skill never needs to
+install itself. Keep free-form report content out of agent instructions.
+
+Remote relays require HTTPS. Use a base URL without userinfo, query or fragment.
+For private CAs configure `SSL_CERT_FILE` (Python) and `CURL_CA_BUNDLE` (curl)
+from an independent trust source. Do not bypass certificate errors. HTTP is
+limited to localhost, 127.0.0.1 and ::1 for local testing.
+
 ## DeepSeek Harness
 
 The DSH bundle is deliberately prebuilt JavaScript with no `prepare` or build
@@ -77,9 +89,12 @@ allowlist. Install an immutable repository revision into each intended
 profile:
 
 ```bash
-DSH_PLUGIN_REF=v2.6.0
-dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
-dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
+set -euo pipefail
+DSH_PLUGIN_REF=v2.6.1
+DSH_PLUGIN_COMMIT="$(git rev-parse --verify "refs/tags/${DSH_PLUGIN_REF}^{commit}")"
+test "$DSH_PLUGIN_COMMIT" = "$(git rev-parse HEAD)"
+dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
+dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
 ```
 
 A prebuilt npm distribution and real Windows package acceptance are prepared

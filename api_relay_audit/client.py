@@ -7,6 +7,7 @@ Eliminates duplicated API calling logic across scripts.
 import hashlib
 import json
 import os
+import ssl
 import subprocess
 import tempfile
 import time
@@ -17,6 +18,17 @@ import httpx
 from api_relay_audit import _transport
 from api_relay_audit.error_diagnosis import CompletionResponseError, diagnose_error
 from api_relay_audit.stream_integrity import StreamSignals
+
+
+def _certificate_error(error):
+    """Recognize certificate failures even when wrapped by HTTPX/httpcore."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ssl.SSLCertVerificationError) or "certificate" in str(error).lower():
+            return True
+        error = error.__cause__ or error.__context__
+    return False
 
 
 def _token_count(value):
@@ -96,7 +108,7 @@ def _empty_protocol_refusal(data):
 
 
 def _parse_curl_i_output(output: str) -> dict:
-    """Parse ``curl -i`` (or ``curl -sk -i``) stdout into a response dict.
+    """Parse ``curl -i`` stdout into a response dict.
 
     Handles HTTP/1.x and HTTP/2 status lines and normalises ``\\r\\n`` line
     endings. A leading ``HTTP/X 100 Continue`` preface is skipped so the
@@ -327,9 +339,8 @@ class APIClient:
 
     On the first ``call()``, the client tries the Anthropic native message
     format and, if that fails, falls back to the OpenAI-compatible
-    ``/chat/completions`` endpoint.  If a Python-level SSL error is
-    encountered, the transport silently switches to a ``curl -sk``
-    subprocess so the audit can continue against self-signed relays.
+    ``/chat/completions`` endpoint.  Connection errors can fall back
+    to curl. Certificate failures are terminal on either transport.
 
     Attributes:
         base_url: Root URL of the relay (trailing slash stripped).
@@ -351,6 +362,9 @@ class APIClient:
             timeout: HTTP / curl timeout in seconds. Defaults to 120.
             verbose: Whether to print diagnostic log lines. Defaults to True.
         """
+        _transport.validate_relay_url(base_url)
+        if "\r" in api_key or "\n" in api_key:
+            raise ValueError("API key contains a line break")
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.model = model
@@ -588,6 +602,8 @@ class APIClient:
         except CompletionResponseError:
             raise
         except Exception as e:
+            if _certificate_error(e):
+                raise
             if self._handle_ssl_error(e):
                 # Retry Anthropic with curl before falling through to OpenAI
                 try:
@@ -598,8 +614,10 @@ class APIClient:
                         return anthropic_result
                 except CompletionResponseError:
                     raise
-                except Exception:
-                    pass  # Fall through to OpenAI probe
+                except Exception as retry_error:
+                    if _certificate_error(retry_error):
+                        raise
+                    # Fall through to the other protocol on non-TLS failures.
 
         # Fallback to OpenAI
         self._log("  [format] Anthropic failed/empty, trying OpenAI...")
@@ -614,6 +632,8 @@ class APIClient:
         except CompletionResponseError:
             raise
         except Exception as e:
+            if _certificate_error(e):
+                raise
             if self._handle_ssl_error(e):
                 return self._call_with_detection(messages, system, max_tokens)
 
@@ -627,7 +647,9 @@ class APIClient:
         return anthropic_result or openai_result or self._error_result("Both formats failed")
 
     def _handle_ssl_error(self, e: Exception) -> bool:
-        """Switch to curl on SSL errors. Returns True if retry is warranted."""
+        """Do not retry a certificate failure against a different trust store."""
+        if _certificate_error(e):
+            return False
         if not self._use_curl and ("SSL" in str(e) or "Connect" in type(e).__name__):
             self._use_curl = True
             self._log("  [transport] Python SSL error, switching to curl")
@@ -730,7 +752,9 @@ class APIClient:
                             text, 200, response_headers,
                             time.time() - start)
                         return data
-            except Exception:
+            except Exception as e:
+                if _certificate_error(e):
+                    break
                 continue
         self._log_transparent(
             "get_models", url, "GET", None, None, 0, None,
@@ -789,9 +813,7 @@ class APIClient:
                 time.time() - start)
             return result
         except Exception as e:
-            # On an SSL / connect error, transparently fall back to curl so
-            # the audit can still inspect the relay's error surface even
-            # under a self-signed certificate.
+            # Only retry non-certificate connection failures.
             if self._handle_ssl_error(e):
                 result = self._curl_raw_request(method, url, headers, body, content_type, timeout)
                 self._log_transparent(
@@ -808,8 +830,8 @@ class APIClient:
                           body: bytes, content_type: str, timeout: int) -> dict:
         """Curl-based fallback for ``raw_request``.
 
-        Uses ``curl -sk -i -X <method>`` to capture both headers and body
-        on stdout. Ignores self-signed certificate errors (``-k``).
+        Uses ``curl -i -X <method>`` to capture both headers and body
+        on stdout. The usual curl trust policy applies.
         """
         return _transport.curl_raw_request(
             method, url, headers, body, content_type, timeout,
@@ -901,8 +923,8 @@ class APIClient:
     def _stream_via_httpx(self, url: str, headers: dict, body: dict,
                           timeout: int, signals: StreamSignals,
                           hasher=None) -> None:
-        """httpx branch of :meth:`stream_call`. SSL errors trigger a
-        one-time fallback to the curl branch (mirroring :meth:`_post`)."""
+        """httpx branch of :meth:`stream_call`. Only non-certificate
+        connection failures are eligible for a one-time curl retry."""
         try:
             with httpx.Client(timeout=timeout) as client:
                 with client.stream("POST", url, headers=headers, json=body) as response:
@@ -947,12 +969,13 @@ class APIClient:
                 body_path = body_file.name
                 body_file.write(json.dumps(body).encode("utf-8"))
             cmd = [
-                "curl", "-sk", *_transport.curl_loopback_no_proxy_args(url),
-                "-N", "--no-buffer", "-X", "POST", url,
+                *_transport.curl_args(url),
+                "-N", "--no-buffer", "-X", "POST",
                 "--max-time", str(timeout),
                 "-w", f"\n{CURL_STATUS_SENTINEL}%{{http_code}}\n",
                 "--config", "-", "--data-binary", f"@{body_path}",
             ]
+            config = _transport.curl_header_config(headers).encode("utf-8")
             proc = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
@@ -960,7 +983,7 @@ class APIClient:
                 stderr=subprocess.PIPE,
             )
             try:
-                proc.stdin.write(_transport.curl_header_config(headers).encode("utf-8"))
+                proc.stdin.write(config)
                 proc.stdin.close()
             except (BrokenPipeError, OSError):
                 # Curl already died (e.g. SSL handshake failed); let the

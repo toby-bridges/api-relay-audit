@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-API Relay Security Audit Tool v2.6
+API Relay Security Audit Tool v2.6.1
 
 Full 14-step audit: infrastructure recon, model list, input usage,
 prompt extraction, instruction conflict + identity, jailbreak, context
@@ -14,7 +14,7 @@ reimplementation of LLMprobe-engine `channel-signature.ts` technique
 (Bazaarlinkorg/LLMprobe-engine, AGPL-3.0).
 
 Usage:
-  python scripts/audit.py --key YOUR_KEY --url https://relay.example.com/v1 --model claude-opus-4-6
+  python scripts/audit.py --key-env API_RELAY_AUDIT_KEY --url https://relay.example.com/v1 --model claude-opus-4-6
 """
 
 import argparse
@@ -39,6 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from api_relay_audit.channel_classifier import run_channel_classifier
 from api_relay_audit.client import APIClient
+from api_relay_audit._transport import validate_relay_url
 from api_relay_audit.connectivity import run_connectivity_check
 from api_relay_audit.context import run_context_scan
 from api_relay_audit.error_diagnosis import diagnose_error, format_diagnosis
@@ -73,7 +74,7 @@ from api_relay_audit.stream_integrity import analyze_stream
 from api_relay_audit.tool_substitution import run_tool_substitution_test
 from api_relay_audit.web3.injection_probes import run_web3_injection_probes
 
-TOOL_VERSION_FALLBACK = "2.6.0"
+TOOL_VERSION_FALLBACK = "2.6.1"
 
 
 def _api_relay_audit_checkout_root(script_path):
@@ -242,6 +243,10 @@ def parse_args():
                         "Every API request is recorded with timestamp, URL, "
                         "SHA-256 of request/response, and status code.")
     args = p.parse_args()
+    try:
+        validate_relay_url(args.url)
+    except ValueError as error:
+        p.error(str(error))
     if args.key_env is not None:
         value = os.environ.get(args.key_env)
         if not value:
@@ -249,6 +254,8 @@ def parse_args():
                 f"environment variable {args.key_env!r} is missing or empty"
             )
         args.key = value
+    if "\r" in args.key or "\n" in args.key:
+        p.error("API key contains a line break")
     return args
 
 
@@ -265,14 +272,6 @@ def run_warmup(client, n):
         )
         time.sleep(0.2)
     print("  Warm-up complete")
-
-
-def run_cmd(cmd, timeout=10):
-    try:
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=timeout)
-        return r.stdout.strip() + r.stderr.strip()
-    except Exception as e:
-        return f"error: {e}"
 
 
 def _looks_like_claude_code_client_gate(error) -> bool:
@@ -357,7 +356,7 @@ def _format_x509_name(name):
 
 def _fetch_tls_certificate_summary(domain):
     """Fetch peer cert metadata without requiring openssl on the host."""
-    context = ssl._create_unverified_context()
+    context = ssl.create_default_context()
     try:
         with socket.create_connection((domain, 443), timeout=10) as sock:
             with context.wrap_socket(sock, server_hostname=domain) as tls_sock:
@@ -407,7 +406,7 @@ def _fetch_http_snapshot(url, method="GET", max_body_chars=500):
         headers={"User-Agent": "api-relay-audit/step1"},
         method=method,
     )
-    context = ssl._create_unverified_context() if url.lower().startswith("https://") else None
+    context = ssl.create_default_context() if url.lower().startswith("https://") else None
     try:
         with urlopen(request, timeout=10, context=context) as resp:
             return _response_to_snapshot(
@@ -1676,6 +1675,17 @@ def _run_step(name, reporter, step_fn, *args, default=None, crashes=None):
 
 def main():
     args = parse_args()
+    # Keep the credential out of child environments, including optional helpers.
+    key_env = getattr(args, "key_env", None)
+    secret = os.environ.pop(key_env, None) if key_env else None
+    try:
+        return _dispatch_audit(args)
+    finally:
+        if secret is not None:
+            os.environ[key_env] = secret
+
+
+def _dispatch_audit(args):
     report_stdout = sys.stdout
     if args.format == "json":
         # Include printing in APIClient and individual probes in this boundary.
