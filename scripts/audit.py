@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-API Relay Security Audit Tool v2.5
+API Relay Security Audit Tool v2.6
 
 Full 14-step audit: infrastructure recon, model list, input usage,
 prompt extraction, instruction conflict + identity, jailbreak, context
@@ -73,7 +73,7 @@ from api_relay_audit.stream_integrity import analyze_stream
 from api_relay_audit.tool_substitution import run_tool_substitution_test
 from api_relay_audit.web3.injection_probes import run_web3_injection_probes
 
-TOOL_VERSION_FALLBACK = "2.5.0"
+TOOL_VERSION_FALLBACK = "2.6.0"
 
 
 def _api_relay_audit_checkout_root(script_path):

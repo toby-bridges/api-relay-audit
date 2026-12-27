@@ -23,11 +23,29 @@ async def check_stdio(path):
         env={"API_RELAY_AUDIT_REPORT": str(path)},
     )
     async with stdio_client(params) as streams, ClientSession(*streams) as client:
-        await client.initialize()
-        tool, = (await client.list_tools()).tools
-        assert tool.name == "summarize_relay_audit"
-        assert not tool.inputSchema["properties"]
-        assert tool.annotations.readOnlyHint
+        handshake = await client.initialize()
+        tools = {t.name: t for t in (await client.list_tools()).tools}
+        assert set(tools) == {"get_version", "check_compatibility", "summarize_relay_audit"}
+        tool = tools["summarize_relay_audit"]
+        info = await client.call_tool("get_version", {})
+        manifest = json.loads((Path(__file__).resolve().parents[1] / "release-manifest.json").read_bytes())
+        assert handshake.serverInfo.version == manifest["mcp"]["version"]
+        assert info.structuredContent == manifest["mcp"]
+        assert manifest["report_schema"] in info.structuredContent["supported_report_schemas"]
+        for entry in tools.values():
+            assert not entry.inputSchema["properties"]
+            assert entry.annotations.readOnlyHint
+        from api_relay_audit.reporter import Reporter
+
+        generated = Reporter().to_dict(
+            tool_version="v2.5.0", risk_level="MEDIUM",
+            coverage={"skipped_steps": [], "risk_matrix_inconclusive_steps": ["Step 8 tool substitution"],
+                      "crashed_steps": []},
+        )
+        assert generated["schema_version"] == manifest["report_schema"]
+        path.write_text(json.dumps(generated))
+        actual = await client.call_tool(tool.name, {})
+        assert actual.structuredContent["coverage"]["risk_matrix_inconclusive_steps"] == [8]
         report = {
             "schema_version": 1, "report_type": "audit", "risk_level": "LOW",
             "markdown": "PRIVATE", "target": "PRIVATE",
@@ -43,6 +61,26 @@ async def check_stdio(path):
         assert result.structuredContent["coverage"]["skipped_steps"] == [11]
         assert result.structuredContent["risk_level"] == "LOW"
         assert "PRIVATE" not in str(result)
+
+        report["coverage"]["skipped_steps"].append("Step 15 PRIVATE")
+        report["tool_version"] = "v2.5.0"
+        path.write_text(json.dumps(report))
+        check = await client.call_tool("check_compatibility", {})
+        assert check.structuredContent["compatible"]
+        assert check.structuredContent["engine_version"] == "v2.5.0"
+        result = await client.call_tool(tool.name, {})
+        assert result.structuredContent["coverage"]["skipped_steps"] == [11, 15]
+        assert "PRIVATE" not in str(result)
+        for schema in (2, True, "PRIVATE"):
+            path.write_text(json.dumps(dict(report, schema_version=schema)))
+            check = await client.call_tool("check_compatibility", {})
+            if type(schema) is int:
+                assert check.structuredContent["reason"] == "unsupported_schema"
+                assert not check.structuredContent["compatible"]
+            else:
+                assert check.isError
+            assert "PRIVATE" not in str(check)
+            assert (await client.call_tool(tool.name, {})).isError
 
         report.update(report_type="connectivity", coverage=None, risk_level=None,
                       connectivity={"success": False})

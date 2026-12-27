@@ -9,13 +9,13 @@ safety claim.
 | Target | File | Role |
 | --- | --- | --- |
 | DeepSeek Harness | `package.json`, `dsh/` | Active GitHub-installable bundle that registers `/relay-audit` on DSH command-compatible clients and carries the generated standalone `audit.py`. |
-| OpenClaw | `SKILL.md` | Retained direct integration file for existing users; no ClawHub registry publication is planned. |
-| Hermes Agent | `skills/api-relay-audit/SKILL.md` | Retained direct integration file; not part of the current distribution or release gate. |
+| OpenClaw | `SKILL.md` | OpenClaw metadata and canonical Skill instructions. |
+| Hermes Agent | `skills/api-relay-audit/SKILL.md` | Hermes metadata and the same generated bootstrap body for single-file catalogs. |
 
 All retained integration files must stay aligned with the current audit surface:
 
-- version `2.5.0`
-- audit script ref `v2.5.0`
+- version `2.6.0`
+- audit script ref `v2.6.0`
 - 14 audit steps
 - local-first execution
 - API key not repeated in chat, logs, filenames, or public comments
@@ -29,6 +29,46 @@ The skill files and DSH package are versioned distribution artifacts, so their `
 download commands must use an immutable tag or commit SHA. Do not publish a
 versioned skill that downloads mutable `master/audit.py`.
 
+## Bootstrap and updates
+
+The root Skill owns the prose. Edit `scripts/bootstrap.py` for resolver changes,
+then run `python3 scripts/sync-version.py` to render both standalone Skill files.
+Keep platform metadata above each closing frontmatter delimiter. Distribute the
+subdirectory Skill to catalogs that accept a single file. Existing hosted copies
+need one refresh to gain the bootstrap.
+
+With a trusted checkout, these commands also work directly. With a standalone
+Skill use its temporary `bootstrap.py` path in place of `scripts/bootstrap.py`.
+
+```bash
+python3 -I scripts/bootstrap.py
+python3 -I scripts/bootstrap.py --check-updates
+python3 -I scripts/bootstrap.py --update
+python3 -I scripts/bootstrap.py --pin 2.6.0
+```
+
+The default prints a verified local script path. It prefers the highest accepted
+signed release above the embedded baseline and fetches missing bytes from the
+corresponding GitHub tag. The cache is under `~/.cache/api-relay-audit`.
+Update checks only report versions. An explicit update verifies the detached
+signature, compatibility and digest before recording the selection. A failed
+update leaves the previous selection available to the default command.
+A pin selects one invocation. Its signed metadata is cached separately for
+offline reuse and digest checks without changing the default. For versions
+below the embedded baseline use
+the matching historical Skill. Never execute files after verification errors.
+
+Obtain the initial Skill from a trusted source. Signed updates use OpenSSH and
+the release public key embedded in the Skill (also in [release-signers](../release-signers)).
+To override it, set `API_RELAY_AUDIT_SIGNERS` to an absolute path to an independently
+trusted OpenSSH allowed_signers file. Keep any override available for offline
+revalidation. Never trust keys supplied by the update itself. A key change
+requires a trusted Skill refresh or an independently provisioned override.
+
+MCP is a local report reader. Compare its file with `mcp_sha256` in the verified
+manifest and call `get_version` after restarting it. Use `check_compatibility`
+before summarizing a report. Updating the engine leaves MCP installations untouched.
+
 ## DeepSeek Harness
 
 The DSH bundle is deliberately prebuilt JavaScript with no `prepare` or build
@@ -37,7 +77,7 @@ allowlist. Install an immutable repository revision into each intended
 profile:
 
 ```bash
-DSH_PLUGIN_REF=v2.5.0
+DSH_PLUGIN_REF=v2.6.0
 dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
 dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
 ```
@@ -84,7 +124,7 @@ Both dumps must contain the `api-relay-audit` row. In a configured session,
 `/relay-audit --connectivity` should create a local Markdown report without
 placing the API key in the command input, result, process argv, or logs.
 
-The release scope and evidence limits are in
+The v2.5 host matrix and evidence limits are in
 [`releases/v2.5.md`](./releases/v2.5.md). The earlier
 [`distribution-verification-v2.4.0.md`](./distribution-verification-v2.4.0.md)
 documents the immutable prior tag.

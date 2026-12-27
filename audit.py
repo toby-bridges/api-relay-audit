@@ -4,16 +4,16 @@
 # Regenerate after modular audit changes with:
 #   python3 scripts/build-standalone.py
 # CI verifies this generated artifact plus key behavior regressions.
-# source_sha256: 2dae8f5e44403a488609285b352440586fc4b2d356aa07dee7beabd19ceeabe7
-# standalone_body_sha256: 78b7d729b15e919e995db66543542540e252e9d73c35f5bd0e91fa286112b663
+# source_sha256: 1bb96fb60c41e5434dd34fcd63ea97a0b964d8fa259999ce1c5d1bbbb0e20f56
+# standalone_body_sha256: f4c03f18a915af3cd08d99d70b49fec183c3d526722b339d15f4e92a2d0c120c
 # END GENERATED STANDALONE HEADER
 
 """
-API Relay Security Audit Tool v2.5 --- Standalone Edition
+API Relay Security Audit Tool v2.6 --- Standalone Edition
 
 Generated curl-only artifact for users who want:
 
-  AUDIT_SCRIPT_REF=v2.5.0
+  AUDIT_SCRIPT_REF=v2.6.0
   curl -fsSL "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o audit.py
   python audit.py --key YOUR_KEY --url https://relay.example.com/v1
 
@@ -5081,7 +5081,7 @@ def run_channel_classifier(client):
 # ============================================================
 
 """
-API Relay Security Audit Tool v2.5
+API Relay Security Audit Tool v2.6
 
 Full 14-step audit: infrastructure recon, model list, input usage,
 prompt extraction, instruction conflict + identity, jailbreak, context
@@ -5117,7 +5117,7 @@ from urllib.request import Request, urlopen
 
 
 
-TOOL_VERSION_FALLBACK = "2.5.0"
+TOOL_VERSION_FALLBACK = "2.6.0"
 
 
 def _api_relay_audit_checkout_root(script_path):

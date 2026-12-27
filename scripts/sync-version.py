@@ -9,7 +9,11 @@ source for release preparation.
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
+import hashlib
+import json
+import subprocess
 import re
 import sys
 from dataclasses import dataclass
@@ -25,10 +29,6 @@ SEMVER_RE = re.compile(
 )
 DISPLAY_VERSION_RE = r"v\d+\.\d+(?:\.\d+)?"
 FULL_VERSION_RE = r"\d+\.\d+\.\d+"
-RAW_AUDIT_URL_RE = (
-    r"https://raw\.githubusercontent\.com/toby-bridges/api-relay-audit/"
-    r"(?!\$\{AUDIT_SCRIPT_REF\})[^/]+/audit\.py"
-)
 
 
 @dataclass(frozen=True)
@@ -149,28 +149,70 @@ def sync_dsh_package(version: Version, path: Path) -> str:
     )
 
 
-def sync_skill(version: Version, path: Path) -> str:
-    text = read_text(path)
-    text = replace_regex(
-        text,
-        rf"^version:\s+{FULL_VERSION_RE}$",
-        f"version: {version.full}",
-        path,
-    )
-    text = replace_regex(
-        text,
-        r"^AUDIT_SCRIPT_REF=[^\s]+$",
-        f"AUDIT_SCRIPT_REF={version.tag}",
-        path,
-    )
-    text = replace_regex(
-        text,
-        RAW_AUDIT_URL_RE,
-        f"https://raw.githubusercontent.com/toby-bridges/api-relay-audit/{version.tag}/audit.py",
-        path,
-        required=False,
-    )
-    return text
+def constant(path, name):
+    for node in ast.parse(read_text(REPO_ROOT / path)).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == name for target in node.targets
+        ):
+            return ast.literal_eval(node.value)
+    raise ValueError(f"Missing {name} in {path}")
+
+
+def release_manifest(version: Version, digest: str) -> dict:
+    # Read literal metadata without importing the optional MCP SDK.
+    schemas = constant("mcp_server.py", "SUPPORTED_SCHEMAS")
+    if 1 not in schemas:
+        raise ValueError("The current report schema must be readable by MCP")
+    return {
+        "format": 1,
+        "repository": "toby-bridges/api-relay-audit",
+        "release": version.full,
+        "engine": {"sha256": digest},
+        "bootstrap_version": constant("scripts/bootstrap.py", "BOOTSTRAP_VERSION"),
+        "min_bootstrap": "1.0.0",
+        "report_schema": 1,
+        "mcp_sha256": hashlib.sha256((REPO_ROOT / "mcp_server.py").read_bytes()).hexdigest(),
+        "mcp": {
+            "version": constant("mcp_server.py", "MCP_VERSION"),
+            "supported_report_schemas": schemas,
+        },
+    }
+
+
+def skill_body(manifest: dict) -> str:
+    source = read_text(REPO_ROOT / "scripts/bootstrap.py")
+    code, separator, _ = source.partition('if __name__ == "__main__":')
+    if not separator:
+        raise ValueError("Missing bootstrap entry point")
+    recipe = [
+        "<!-- bootstrap:start -->",
+        "Pinned engine: v" + manifest["release"],
+        "",
+        "```bash",
+        "set -euo pipefail",
+        'AUDIT_WORKDIR="$(mktemp -d)"',
+        """cat > "$AUDIT_WORKDIR/bootstrap.py" <<'PY'""",
+        code.rstrip(),
+        "",
+        "main(" + json.dumps(manifest, indent=4, sort_keys=True) + ")",
+        "PY",
+        'AUDIT_ENGINE="$(python3 -I "$AUDIT_WORKDIR/bootstrap.py")"',
+        "```",
+        "<!-- bootstrap:end -->",
+    ]
+    body = read_text(REPO_ROOT / "SKILL.md").split("\n---\n", 1)[1]
+    pattern = r"<!-- bootstrap:start -->.*?<!-- bootstrap:end -->"
+    updated, count = re.subn(pattern, lambda _: "\n".join(recipe), body, flags=re.S)
+    if count != 1:
+        raise ValueError("Expected one bootstrap block")
+    return updated
+
+
+def sync_skill(version: Version, path: Path, body: str) -> str:
+    header = read_text(path).split("\n---\n", 1)[0]
+    header = replace_regex(header, rf"^version:\s+{FULL_VERSION_RE}$",
+                           f"version: {version.full}", path)
+    return header + "\n---\n" + body
 
 
 def sync_skill_distribution(version: Version, path: Path) -> str:
@@ -193,6 +235,15 @@ def sync_skill_distribution(version: Version, path: Path) -> str:
         f"DSH_PLUGIN_REF={version.tag}",
         path,
     )
+    return replace_regex(text, rf"^python3 -I scripts/bootstrap.py --pin {FULL_VERSION_RE}$",
+                         f"python3 -I scripts/bootstrap.py --pin {version.full}", path)
+
+
+def sync_readme(version: Version, path: Path) -> str:
+    text = read_text(path)
+    for prefix in ("AUDIT_SCRIPT_REF=", "DSH_PLUGIN_REF=", "| Version | `", "| 版本 | `"):
+        text = replace_regex(text, rf"^{re.escape(prefix)}v{FULL_VERSION_RE}",
+                             prefix + version.tag, path)
     return text
 
 
@@ -244,7 +295,48 @@ def sync_python_explanation(version: Version, path: Path) -> str:
     )
 
 
-def planned_files(version: Version) -> list[PlannedFile]:
+def engine_pin(version: Version, refresh: bool, checking: bool) -> tuple[str, str]:
+    """Prefer immutable tag bytes. Never repin published releases to a development build."""
+    notes = sync_release_notes(version, version.release_notes_path)
+    pattern = r"Standalone `audit.py` SHA-256: `([a-f0-9]{64}|TO_BE_REGENERATED)`"
+    match = re.search(pattern, notes)
+    if not match:
+        raise ValueError("Missing standalone SHA-256 field in release notes")
+    digest = match.group(1)
+    tagged = None
+    shallow = True
+    if (REPO_ROOT / ".git").exists():
+        tags = subprocess.check_output(["git", "tag", "--list", version.tag], cwd=REPO_ROOT)
+        if tags.strip():
+            tagged = subprocess.check_output(
+                ["git", "show", f"refs/tags/{version.tag}:audit.py"], cwd=REPO_ROOT,
+            )
+        else:
+            shallow = subprocess.check_output(
+                ["git", "rev-parse", "--is-shallow-repository"], cwd=REPO_ROOT,
+                text=True,
+            ).strip() == "true"
+    if refresh:
+        if tagged is not None or shallow:
+            raise ValueError("Freezing requires an untagged version and a full checkout")
+        subprocess.run([sys.executable, "scripts/build-standalone.py", "--check"],
+                       cwd=REPO_ROOT, check=True)
+        engine = (REPO_ROOT / "audit.py").read_bytes()
+        if f'TOOL_VERSION_FALLBACK = "{version.full}"'.encode() not in engine:
+            raise ValueError("Sync the version and rebuild audit.py before freezing it")
+        digest = hashlib.sha256(engine).hexdigest()
+    elif tagged is not None:
+        digest = hashlib.sha256(tagged).hexdigest()
+    elif not shallow:
+        # A release-prep checkout must catch a stale digest even if every
+        # generated surface agrees with the same stale release notes.
+        engine_digest = hashlib.sha256((REPO_ROOT / "audit.py").read_bytes()).hexdigest()
+        if digest != engine_digest and checking:
+            raise ValueError("Untagged release: rebuild audit.py and run --refresh-engine")
+    return notes[:match.start(1)] + digest + notes[match.end(1):], digest
+
+
+def planned_files(version: Version, refresh_engine=False, checking=False) -> list[PlannedFile]:
     audit_script = REPO_ROOT / "scripts" / "audit.py"
     build_standalone = REPO_ROOT / "scripts" / "build-standalone.py"
     package_init = REPO_ROOT / "api_relay_audit" / "__init__.py"
@@ -255,13 +347,22 @@ def planned_files(version: Version) -> list[PlannedFile]:
     python_explanation = REPO_ROOT / "docs" / "python-code-explanation-zh.md"
     citation = REPO_ROOT / "CITATION.cff"
 
+    notes, digest = engine_pin(version, refresh_engine, checking)
+    manifest = release_manifest(version, digest)
+    body = skill_body(manifest)
+    readme = REPO_ROOT / "README.md"
+    signer = constant("scripts/bootstrap.py", "RELEASE_SIGNER")
     return [
+        PlannedFile(readme, sync_readme(version, readme)),
+        PlannedFile(REPO_ROOT / "release-signers", signer + "\n"),
+        PlannedFile(REPO_ROOT / "release-manifest.json",
+                    json.dumps(manifest, indent=2, sort_keys=True) + "\n"),
         PlannedFile(audit_script, sync_audit_script(version, audit_script)),
         PlannedFile(build_standalone, sync_build_standalone(version, build_standalone)),
         PlannedFile(package_init, sync_package_init(version, package_init)),
         PlannedFile(dsh_package, sync_dsh_package(version, dsh_package)),
-        PlannedFile(root_skill, sync_skill(version, root_skill)),
-        PlannedFile(hermes_skill, sync_skill(version, hermes_skill)),
+        PlannedFile(root_skill, sync_skill(version, root_skill, body)),
+        PlannedFile(hermes_skill, sync_skill(version, hermes_skill, body)),
         PlannedFile(
             skill_distribution,
             sync_skill_distribution(version, skill_distribution),
@@ -273,7 +374,7 @@ def planned_files(version: Version) -> list[PlannedFile]:
         PlannedFile(citation, sync_citation(version, citation)),
         PlannedFile(
             version.release_notes_path,
-            sync_release_notes(version, version.release_notes_path),
+            notes,
         ),
     ]
 
@@ -293,8 +394,11 @@ def diff_text(path: Path, current: str, expected: str) -> str:
 
 def check(version: Version) -> int:
     failures = []
-    for planned in planned_files(version):
-        current = read_text(planned.path)
+    notes = read_text(version.release_notes_path)
+    if "TO_BE_REGENERATED" in notes:
+        raise ValueError("Freeze the engine with --refresh-engine after rebuilding")
+    for planned in planned_files(version, checking=True):
+        current = read_text(planned.path) if planned.path.exists() else ""
         if current == planned.expected:
             continue
         failures.append(diff_text(planned.path, current, planned.expected))
@@ -308,10 +412,10 @@ def check(version: Version) -> int:
     return 0
 
 
-def write(version: Version) -> int:
+def write(version: Version, refresh_engine=False) -> int:
     changed = []
-    for planned in planned_files(version):
-        current = read_text(planned.path)
+    for planned in planned_files(version, refresh_engine):
+        current = read_text(planned.path) if planned.path.exists() else ""
         if current == planned.expected:
             continue
         planned.path.write_text(planned.expected, encoding="utf-8")
@@ -329,7 +433,10 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Sync or check versioned release surfaces from VERSION."
     )
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--refresh-engine", action="store_true",
+                       help="Freeze a rebuilt, untagged release into notes, manifest and Skills.")
+    modes.add_argument(
         "--check",
         action="store_true",
         help="Fail if any derived version surface is stale.",
@@ -357,7 +464,7 @@ def main(argv=None) -> int:
             return 0
         if args.check:
             return check(version)
-        return write(version)
+        return write(version, args.refresh_engine)
     except Exception as exc:
         print(f"sync-version.py: {exc}", file=sys.stderr)
         return 1

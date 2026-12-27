@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -150,6 +151,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     source_ref = args.source_ref or args.tag
     expected_bytes = verify_local(source_ref)
+    raw = git_show_bytes(source_ref, "release-manifest.json")
+    require_equal("source manifest", raw, "local manifest",
+                  (REPO_ROOT / "release-manifest.json").read_bytes())
+    manifest = json.loads(raw)
+    if ("v" + manifest["release"] != args.tag
+            or manifest["mcp_sha256"] != sha256_bytes(git_show_bytes(source_ref, "mcp_server.py"))
+            or manifest["engine"]["sha256"] != sha256_bytes(expected_bytes)):
+        fail("Release manifest mismatch. Rebuild and run sync-version.py --refresh-engine.")
     if not args.skip_release_download:
         verify_release_assets(args.tag, expected_bytes, args.repo, source_ref)
     return 0
