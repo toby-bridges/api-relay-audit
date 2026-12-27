@@ -64,9 +64,17 @@ def test_signed_update_and_recovery(client, tmp_path):
     info = json.loads(client("--check-updates"))
     assert info == {"current": BASE["release"], "available": "99.1.0"}
     assert not list(tmp_path.rglob("*.signed"))
+    pinned = Path(client("--pin", "99.1.0"))
+    manifest.unlink()
+    engine.unlink()
+    assert Path(client("--pin", "99.1.0")) == pinned
+    assert not list(tmp_path.rglob("*.signed"))
+    publish("99.1.0", engine={"sha256": "1" * 64})
+    assert "changed release digest" in client("--update", ok=False)
+    publish("99.1.0")
+    assert json.loads(client("--check-updates"))["current"] == BASE["release"]
     cached = Path(client("--update"))
     assert cached.read_bytes() == payload
-    engine.unlink()
     assert Path(client()) == cached
     assert Path(client("--pin", "99.1.0")) == cached
     publish("99.0.0")

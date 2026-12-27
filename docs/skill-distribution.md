@@ -53,7 +53,9 @@ corresponding GitHub tag. The cache is under `~/.cache/api-relay-audit`.
 Update checks only report versions. An explicit update verifies the detached
 signature, compatibility and digest before recording the selection. A failed
 update leaves the previous selection available to the default command.
-A pin selects one invocation. For versions below the embedded baseline use
+A pin selects one invocation. Its signed metadata is cached separately for
+offline reuse and digest checks without changing the default. For versions
+below the embedded baseline use
 the matching historical Skill. Never execute files after verification errors.
 
 Obtain the initial Skill from a trusted source. Signed updates use OpenSSH and

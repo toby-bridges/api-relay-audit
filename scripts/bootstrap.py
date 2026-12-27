@@ -63,6 +63,14 @@ def verified_manifest(raw, signature, signers):
     return manifest
 
 
+def cached_manifest(path, signers):
+    saved = json.loads(path.read_bytes())
+    manifest = verified_manifest(saved["body"].encode(), saved["sig"].encode(), signers)
+    if manifest["release"] != path.stem:
+        raise ValueError("Cached release mismatch")
+    return manifest
+
+
 def resolve(base, cache, args):
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     signers = os.environ.get("API_RELAY_AUDIT_SIGNERS")
@@ -73,13 +81,15 @@ def resolve(base, cache, args):
     if args.pin:
         if version(args.pin) < version(base["release"]):
             raise ValueError("Use the matching historical Skill for older releases")
+        # A pin can reuse an accepted update or a previous one-shot pin.
+        # Never promote the latter into the default selection.
         records = [p for p in records if p.stem == args.pin]
+        pinned = cache / (args.pin + ".pin")
+        if not records and pinned.exists():
+            records.append(pinned)
     newest = max(records, key=lambda p: version(p.stem), default=None)
     if newest and version(newest.stem) > version(base["release"]):
-        saved = json.loads(newest.read_bytes())
-        selected = verified_manifest(saved["body"].encode(), saved["sig"].encode(), signers)
-        if selected["release"] != newest.stem:
-            raise ValueError("Cached release mismatch")
+        selected = cached_manifest(newest, signers)
 
     record = None
     if args.check_updates or args.update or (args.pin and args.pin != selected["release"]):
@@ -94,6 +104,9 @@ def resolve(base, cache, args):
             raise ValueError("Requested pin mismatch")
         if wanted < current or (wanted == current and candidate["engine"] != selected["engine"]):
             raise ValueError("Rollback or changed release digest")
+        pinned = cache / (candidate["release"] + ".pin")
+        if pinned.exists() and cached_manifest(pinned, signers)["engine"] != candidate["engine"]:
+            raise ValueError("Previously pinned version has changed release digest")
         if args.check_updates:
             print(json.dumps({"current": selected["release"], "available": candidate["release"]}))
             return
@@ -113,8 +126,9 @@ def resolve(base, cache, args):
         raise ValueError("Engine SHA-256 mismatch")
     if not cached:
         atomic_write(engine, data)
-    if record and not args.pin:
-        atomic_write(cache / (release + ".signed"), record)
+    if record:
+        suffix = ".pin" if args.pin else ".signed"
+        atomic_write(cache / (release + suffix), record)
     print(f"Verified API Relay Audit v{release}", file=sys.stderr)
     print(engine)
 
