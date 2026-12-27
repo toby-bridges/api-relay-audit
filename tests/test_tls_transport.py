@@ -48,10 +48,17 @@ def relay(tmp_path_factory):
         def do_GET(self):
             seen.append((self.path, self.headers.get("Authorization") or self.headers.get("x-api-key")))
             self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            body = json.dumps({
+                "data": [{"id": "fixture"}],
+                "content": [{"type": "text", "text": "ok"}],
+                "usage": {},
+            }).encode()
             self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            # Do not rely on TLS EOF to delimit a successful HTTP response.
+            self.send_header("Content-Length", str(len(body)))
             self.end_headers()
-            self.wfile.write(json.dumps({"data": [{"id": "fixture"}],
-                                        "content": [{"text": "ok"}], "usage": {}}).encode())
+            self.wfile.write(body)
 
         do_POST = do_GET
 
@@ -95,11 +102,13 @@ def test_https_trust_boundary(relay, standalone, transport, case, tmp_path, monk
     models = client.get_models()
     raw = client.raw_request("POST", "/v1/messages", headers, b"{}", timeout=4)
     stream = client.stream_call([{"role": "user", "content": "hi"}], timeout=4)
+    if case == "trusted":
+        assert result.get("text") == "ok", (result, raw.get("error"))
     if transport == "standalone":
         status, *_ = standalone.httpx_get_json_data(base + "/models", headers, timeout=4)
         assert status == (200 if case == "trusted" else 0)
     if case == "trusted":
-        assert result["text"] == "ok" and models == [{"id": "fixture"}]
+        assert models == [{"id": "fixture"}]
         assert raw["status"] == 200
         assert len(seen) == (5 if transport == "standalone" else 4)
         assert all("fixture-only" in auth for _, auth in seen)
