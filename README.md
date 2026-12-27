@@ -33,8 +33,10 @@ and replace both absolute paths in your client's configuration:
 }
 ```
 
-The stdio server reads only the configured schema v1 report (up to 16 MiB).
-The tool takes no arguments and makes no relay requests. It returns the recorded
+Call `get_version` for the adapter version and supported report schemas.
+Use `check_compatibility` to validate the configured local report (up to 16 MiB)
+before calling `summarize_relay_audit`. All three tools take no arguments and
+make no relay requests. The summary returns the recorded
 rating and step numbers for skipped, risk-matrix inconclusive, and crashed checks.
 Connectivity reports return a success boolean with null risk and coverage.
 Keep raw evidence local. The MCP client can share the summary with its model.
@@ -76,7 +78,7 @@ is sent only to the relay URL you choose.
 ## Quick Start
 
 ```bash
-AUDIT_SCRIPT_REF=v2.5.0
+AUDIT_SCRIPT_REF=v2.6.0
 curl -fsSL "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o audit.py
 
 python audit.py --key <YOUR_KEY> --url <BASE_URL> --output report.md
@@ -86,7 +88,7 @@ python audit.py --key <YOUR_KEY> --url <BASE_URL> --profile web3 --output report
 ```
 
 See a public-safe fixture report: [sanitized audit report](./docs/examples/sanitized-audit-report.md).
-Pinned v2.5.0 downloads require a published tag; a draft release alone does
+Pinned downloads require a published tag; a draft release alone does
 not guarantee availability. Use `master` as `AUDIT_SCRIPT_REF` only when
 intentionally testing unreleased changes.
 
@@ -159,7 +161,7 @@ community TUI surfaces that use the official `@deepseek-ai/dsh-commands`
 registry. Pin an immutable commit or release tag:
 
 ```bash
-DSH_PLUGIN_REF=v2.5.0
+DSH_PLUGIN_REF=v2.6.0
 dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
 
 # dsh-cc-tui and other compatible profile-based clients
@@ -197,12 +199,14 @@ Registry distribution is being prepared with real tarball and Windows
 acceptance checks. This does not establish an npm publication; see the
 [npm preparation and approval gates](./docs/distribution/dsh-npm-preparation.md).
 
-## Retained Agent Skill Files
+## Agent Skill bootstrap
 
-The repository retains its existing OpenClaw and Hermes skill files for direct
-users and downstream compatibility. They are not current registry distribution
-targets; active distribution and release verification focus on the DeepSeek
-Harness plugin.
+Both Skill entry points carry the same self-contained bootstrap, including
+the engine pin from [release-manifest.json](release-manifest.json). Each run
+verifies the cached engine before use. See [updates and reproducible runs](docs/skill-distribution.md#bootstrap-and-updates)
+for opt-in signed updates and explicit version selection. Upgrade older Skill
+copies once to get the embedded verification key. For MCP, update the local
+checkout, restart the server and compare `get_version` with the manifest.
 
 - **OpenClaw Skill:** run a local AI API relay audit before an OpenClaw agent
   depends on a third-party relay, proxy API, or resale key.
@@ -244,10 +248,10 @@ Community evidence is shape-checked by GitHub Actions, but publication still req
 
 | Metric | Current value |
 |---|---:|
-| Version | `v2.5.0` |
+| Version | `v2.6.0` |
 | Audit steps | 14 |
 | Risk matrix | 6D |
-| pytest collected tests | 918 |
+| pytest collected tests | 922 |
 | CLI flags | 23 |
 | Runtime profiles | `general`, `web3`, `full` |
 
@@ -377,7 +381,7 @@ to one behavior or document.
 ## 30 秒快速开始
 
 ```bash
-AUDIT_SCRIPT_REF=v2.5.0
+AUDIT_SCRIPT_REF=v2.6.0
 curl -fsSL "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o audit.py
 
 python audit.py --key <YOUR_KEY> --url <BASE_URL> --output report.md
@@ -404,7 +408,7 @@ Web，以及使用 `@deepseek-ai/dsh-commands` registry 的社区 TUI。安装�
 commit 或 release tag：
 
 ```bash
-DSH_PLUGIN_REF=v2.5.0
+DSH_PLUGIN_REF=v2.6.0
 dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
 dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
 ```
@@ -480,10 +484,10 @@ registry 分发与 release 验证以 DeepSeek Harness plugin 为主。
 
 | 指标 | 当前值 |
 |---|---:|
-| 版本 | `v2.5.0` |
+| 版本 | `v2.6.0` |
 | 审计步骤 | 14 |
 | 风险矩阵 | 6D |
-| pytest collected tests | 918 |
+| pytest collected tests | 922 |
 | CLI flags | 23 |
 | Runtime profiles | `general`, `web3`, `full` |
 

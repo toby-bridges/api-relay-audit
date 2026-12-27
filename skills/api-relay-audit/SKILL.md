@@ -1,7 +1,7 @@
 ---
 name: api-relay-audit
 description: Use when auditing third-party AI API relays, LLM proxies, gateways, or resale APIs locally before trusting coding, tool, or wallet-sensitive traffic; works with Cursor, OpenClaw, Hermes, and other skill-capable agents.
-version: 2.5.0
+version: 2.6.0
 author: Toby Bridges
 license: AGPL-3.0-only
 platforms: [linux, macos, windows]
@@ -20,8 +20,7 @@ required_environment_variables:
 
 Audit a third-party AI API relay or LLM proxy locally before sending sensitive
 coding, tool, or wallet-related traffic. This skill works with Cursor,
-OpenClaw, Hermes, and other agents that load SKILL.md. It runs the released
-**v2.5.0**, zero-dependency **14-step** CLI with Python 3 and curl.
+OpenClaw, Hermes, and other agents that load SKILL.md. It bootstraps the **14-step** CLI with Python 3 and curl.
 
 ## Required inputs and execution boundary
 
@@ -59,41 +58,199 @@ a request was rejected. It does not establish hidden prompt injection.
 Token differences, self-identification, canary misses, latency, and routing
 fingerprints need context and corroborating evidence.
 
-## Obtain and verify the released engine
+## Bootstrap the audit engine
 
-Download a fresh copy to a temporary directory. Do not execute an unrelated
-`audit.py` merely because one exists in the current directory. This recipe
-pins both the release and the verified v2.5.0 SHA-256.
+Run this block in a private shell. It verifies the cached engine on every use.
+On first use it fetches the pinned tag over HTTPS. Keep the default for ordinary
+audits. Never run an unverified working-directory script.
+
+<!-- bootstrap:start -->
+Pinned engine: v2.6.0
 
 ```bash
 set -euo pipefail
-AUDIT_SCRIPT_REF=v2.5.0
 AUDIT_WORKDIR="$(mktemp -d)"
-curl -fsSL \
-  "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" \
-  -o "$AUDIT_WORKDIR/audit.py"
-python3 - "$AUDIT_WORKDIR/audit.py" <<'PY'
+cat > "$AUDIT_WORKDIR/bootstrap.py" <<'PY'
+"""Resolve a verified engine without executing it. Embedded in both Skills."""
+import argparse
 import hashlib
-import pathlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
 import sys
+import tempfile
 
-expected = "fd99409bf745090a26bb4616fd33fbe0d873de08cfe077df413b2b93845f151d"
-actual = hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest()
-if actual != expected:
-    raise SystemExit("Engine SHA-256 mismatch; do not run this file")
-print("Verified API Relay Audit v2.5.0")
+REPO = "toby-bridges/api-relay-audit"
+RELEASES = f"https://github.com/{REPO}/releases"
+BOOTSTRAP_VERSION = "1.0.0"
+RELEASE_SIGNER = 'api-relay-audit namespaces="api-relay-audit-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEP6as6jgQCsLbNpKK6MmODcw38/HA44BwyH6uxBC+Bl'
+
+
+def version(value):
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}", value):
+        raise ValueError("Expected a stable X.Y.Z version")
+    return tuple(map(int, value.split(".")))
+
+
+def fetch(url):
+    return subprocess.check_output([
+        "curl", "-q", "-fsSL", "--proto", "=https", "--max-time", "45",
+        "--max-filesize", "4194304", url,
+    ])
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        tmp.write(data)
+    try:
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
+def verified_manifest(raw, signature, signers):
+    if signers is not None and not Path(signers).is_absolute():
+        raise ValueError("Set API_RELAY_AUDIT_SIGNERS to a trusted absolute allowed_signers path")
+    with tempfile.TemporaryDirectory() as folder:
+        if signers is None:
+            signers = str(Path(folder) / "allowed_signers")
+            Path(signers).write_text(RELEASE_SIGNER + "\n", encoding="ascii")
+        sig = Path(folder) / "manifest.sig"
+        sig.write_bytes(signature)
+        subprocess.run([
+            "ssh-keygen", "-Y", "verify", "-f", signers, "-I", "api-relay-audit",
+            "-n", "api-relay-audit-release", "-s", str(sig),
+        ], input=raw, stdout=subprocess.DEVNULL, check=True)
+    manifest = json.loads(raw)
+    version(manifest["release"])
+    if not re.fullmatch("[0-9a-f]{64}", manifest["engine"]["sha256"]):
+        raise ValueError("Invalid signed digest")
+    if (manifest["repository"] != REPO or type(manifest["format"]) is not int
+            or manifest["format"] != 1 or type(manifest["report_schema"]) is not int
+            or manifest["report_schema"] != 1
+            or version(manifest["min_bootstrap"]) > version(BOOTSTRAP_VERSION)):
+        raise ValueError("Incompatible release manifest. Refresh the Skill.")
+    return manifest
+
+
+def resolve(base, cache, args):
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    signers = os.environ.get("API_RELAY_AUDIT_SIGNERS")
+    selected = base
+    # Each accepted release has one atomic record. Concurrent updates cannot
+    # replace a newer version with an older one.
+    records = list(cache.glob("*.signed"))
+    if args.pin:
+        if version(args.pin) < version(base["release"]):
+            raise ValueError("Use the matching historical Skill for older releases")
+        records = [p for p in records if p.stem == args.pin]
+    newest = max(records, key=lambda p: version(p.stem), default=None)
+    if newest and version(newest.stem) > version(base["release"]):
+        saved = json.loads(newest.read_bytes())
+        selected = verified_manifest(saved["body"].encode(), saved["sig"].encode(), signers)
+        if selected["release"] != newest.stem:
+            raise ValueError("Cached release mismatch")
+
+    record = None
+    if args.check_updates or args.update or (args.pin and args.pin != selected["release"]):
+        ref = "download/v" + args.pin if args.pin else "latest/download"
+        url = f"{RELEASES}/{ref}/release-manifest.json"
+        raw = fetch(url)
+        sig = fetch(url + ".sig")
+        candidate = verified_manifest(raw, sig, signers)
+        wanted = version(candidate["release"])
+        current = version(selected["release"])
+        if args.pin and candidate["release"] != args.pin:
+            raise ValueError("Requested pin mismatch")
+        if wanted < current or (wanted == current and candidate["engine"] != selected["engine"]):
+            raise ValueError("Rollback or changed release digest")
+        if args.check_updates:
+            print(json.dumps({"current": selected["release"], "available": candidate["release"]}))
+            return
+        if wanted > current:
+            selected = candidate
+            record = json.dumps({"body": raw.decode(), "sig": sig.decode()}).encode()
+
+    release = selected["release"]
+    digest = selected["engine"]["sha256"]
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        raise ValueError("Invalid SHA-256")
+    engine = cache / (digest + ".py")
+    cached = engine.exists()
+    data = engine.read_bytes() if cached else fetch(
+        f"https://raw.githubusercontent.com/{REPO}/v{release}/audit.py")
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError("Engine SHA-256 mismatch")
+    if not cached:
+        atomic_write(engine, data)
+    if record and not args.pin:
+        atomic_write(cache / (release + ".signed"), record)
+    print(f"Verified API Relay Audit v{release}", file=sys.stderr)
+    print(engine)
+
+
+def main(base):
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--pin", metavar="X.Y.Z")
+    mode.add_argument("--check-updates", action="store_true")
+    mode.add_argument("--update", action="store_true")
+    try:
+        resolve(base, Path.home() / ".cache" / "api-relay-audit", parser.parse_args())
+    except (OSError, ValueError, TypeError, KeyError, subprocess.CalledProcessError) as exc:
+        raise SystemExit(f"Bootstrap failed: {exc}") from None
+
+main({
+    "bootstrap_version": "1.0.0",
+    "engine": {
+        "sha256": "6aa0255029353d17be72627d359138fcd9ca87d4eb5fee9661e991a19573ba44"
+    },
+    "format": 1,
+    "mcp": {
+        "supported_report_schemas": [
+            1
+        ],
+        "version": "1.1.0"
+    },
+    "mcp_sha256": "aec51e102eb97eb27c7e159849f8a3d9c5767138280d7a7c8c08c683c80082f8",
+    "min_bootstrap": "1.0.0",
+    "release": "2.6.0",
+    "report_schema": 1,
+    "repository": "toby-bridges/api-relay-audit"
+})
 PY
+AUDIT_ENGINE="$(python3 -I "$AUDIT_WORKDIR/bootstrap.py")"
 ```
+<!-- bootstrap:end -->
 
-The inherited v2.5.0 engine uses curl `-sk`, which bypasses TLS certificate
-verification. HTTPS in the target URL does not establish certificate
-authentication. Make this limit clear before a real-credential run.
+For an update request run `python3 -I "$AUDIT_WORKDIR/bootstrap.py" --check-updates`.
+Show the available version. Once approved, set
+`AUDIT_ENGINE="$(python3 -I "$AUDIT_WORKDIR/bootstrap.py" --update)"`.
+For reproducibility, substitute `--pin X.Y.Z` for `--update` on one invocation.
+Signed updates use OpenSSH and the release key pinned in this trusted Skill.
+An operator may override it with an absolute `API_RELAY_AUDIT_SIGNERS` path.
+Never obtain verification keys from the update being checked.
+If an update fails, report the failure and rerun the default block to reuse
+the last verified engine. Stop if verification fails. Never silently downgrade.
+
+The standalone engine uses curl `-sk`, which bypasses TLS certificate
+verification. Explain this limit before using real credentials.
+
+## Read an existing JSON report with MCP
+
+If the local MCP adapter is configured, call `get_version` and then
+`check_compatibility`. Use `summarize_relay_audit` only when compatible.
+If these tools are missing or the schema is unsupported, refresh the adapter
+from a trusted release and restart it before retrying. Never upload a report
+or run a new audit to work around a reader mismatch.
 
 ## Run only the chosen operation
 
 Ensure the user has configured the environment; do not print its values.
-Use the same shell as the verified download, or restore the private
-`AUDIT_WORKDIR` path explicitly.
+Use the same shell and a fresh private report directory.
 
 **Connectivity only:** sends two small protocol probes. This is not a security
 audit and has no risk rating.
@@ -101,7 +258,7 @@ audit and has no risk rating.
 ```bash
 : "${API_RELAY_AUDIT_KEY:?Configure the key through your secure environment}"
 : "${API_RELAY_AUDIT_URL:?Configure the relay base URL}"
-python3 "$AUDIT_WORKDIR/audit.py" \
+python3 -I "$AUDIT_ENGINE" \
   --key-env API_RELAY_AUDIT_KEY \
   --url "$API_RELAY_AUDIT_URL" \
   --model "${API_RELAY_AUDIT_MODEL:-claude-opus-4-6}" \
@@ -116,7 +273,7 @@ probes. Skipped steps remain missing coverage.
 ```bash
 : "${API_RELAY_AUDIT_KEY:?Configure the key through your secure environment}"
 : "${API_RELAY_AUDIT_URL:?Configure the relay base URL}"
-python3 "$AUDIT_WORKDIR/audit.py" \
+python3 -I "$AUDIT_ENGINE" \
   --key-env API_RELAY_AUDIT_KEY \
   --url "$API_RELAY_AUDIT_URL" \
   --model "${API_RELAY_AUDIT_MODEL:-claude-opus-4-6}" \
@@ -131,6 +288,13 @@ warm-up, and aggressive error probes add requests; do not enable
 Do not silently repeat a failed metered run.
 
 ## Read the result without changing its meaning
+
+For an existing local JSON report, an available API Relay Audit MCP server
+can summarize the operator-configured file. Call `get_version` and
+`check_compatibility` first. Use `summarize_relay_audit` only for a compatible
+report. Older servers may lack these tools. In that case review the report
+locally or request a compatible reader. Never rerun a paid audit to fix a reader.
+
 
 JSON output is an **unredacted local report**. It may contain private URLs,
 responses, and full Markdown evidence; do not paste or publish the document.

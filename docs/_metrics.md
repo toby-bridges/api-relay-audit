@@ -12,12 +12,12 @@
 
 | 项 | 值 | 来源 |
 |---|---|---|
-| 模块版版本 | `v2.5` | `scripts/audit.py` docstring |
-| 单文件版版本 | `v2.5` | `audit.py` docstring |
+| 模块版版本 | `v2.6` | `scripts/audit.py` docstring |
+| 单文件版版本 | `v2.6` | `audit.py` docstring |
 | 步骤数 (Step N) | **14** | grep `Step N` in `scripts/audit.py` |
 | 步骤数 (单文件版) | 14 | grep `Step N` in `audit.py` |
-| 测试数 (pytest) | **918** | `pytest --collect-only` |
-| 测试数 (static) | 810 | grep `def test_*` in tests/ |
+| 测试数 (pytest) | **922** | `pytest --collect-only` |
+| 测试数 (static) | 814 | grep `def test_*` in tests/ |
 | CLI flag 数 | 23 | grep `add_argument("--*")` |
 | profile 选项 | general, web3, full | argparse choices |
 | ROADMAP 上次更新 | 2026-11-22 | `ROADMAP.md` 头部 |
@@ -25,15 +25,15 @@
 | Codex review 已编号轮次（最大） | 6 | grep `Nth Codex review round` |
 | Codex bug 累计（最新声称） | 18 | grep `cumulative N real bug` |
 | 测试数演进 (ROADMAP) | [546, 560, 562, 586, 642, 700, 808, 885, 894] | grep `Final test count: N/N passing` |
-| Recorded commit SHA | `31e6c22` | recent reachable commit; `--check` allows follow-up metrics commits |
-| Recorded commit date | 2026-12-19 | recent reachable commit; `--check` allows follow-up metrics commits |
+| Recorded commit SHA | `3da3527` | recent reachable commit; `--check` allows follow-up metrics commits |
+| Recorded commit date | 2026-12-24 | recent reachable commit; `--check` allows follow-up metrics commits |
 
 ## 一致性自检
 
-- ✅ 版本一致：两份都是 `v2.5`。
+- ✅ 版本一致：两份都是 `v2.6`。
 - ✅ 步骤数一致：14。
-- ℹ️ pytest (918) vs 静态 (810) 差距 >20，多出来的来自 parametrize/fixture——以 pytest 为准。
-- ⚠️ ROADMAP 最新记录 894 个测试，但当前 pytest 是 918。要么 ROADMAP 漏更新，要么有未记录的新测试。
+- ℹ️ pytest (922) vs 静态 (814) 差距 >20，多出来的来自 parametrize/fixture——以 pytest 为准。
+- ⚠️ ROADMAP 最新记录 894 个测试，但当前 pytest 是 922。要么 ROADMAP 漏更新，要么有未记录的新测试。
 
 ## 人工 review 边界（脚本抓不到，每次发布要人工核对）
 

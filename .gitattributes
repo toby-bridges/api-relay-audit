@@ -1,0 +1,7 @@
+# Keep signed release bytes identical across Git checkouts.
+/audit.py text eol=lf
+/mcp_server.py text eol=lf
+/release-manifest.json text eol=lf
+/release-signers text eol=lf
+/SKILL.md text eol=lf
+/skills/api-relay-audit/SKILL.md text eol=lf

@@ -33,7 +33,13 @@ Before running the draft-release workflow:
 
 1. Update `VERSION` in a release-prep PR.
 2. Run `python3 scripts/sync-version.py`.
-3. Run `python3 scripts/build-standalone.py`.
+3. Run `python3 scripts/build-standalone.py`, then
+   `python3 scripts/sync-version.py --refresh-engine` in a full checkout
+   with current tags. The new notes must contain a standalone SHA-256 field
+   with the previous digest or `TO_BE_REGENERATED`. This step freezes the
+   rebuilt digest in the notes, manifest and both Skills. Run
+   `python3 scripts/sync-version.py --check` before committing. A development
+   checkout may differ from a published tag with the same VERSION.
 4. Run `python3 scripts/collect-metrics.py` and sync public test counts if they changed.
 5. Confirm the expected release notes file exists:
    - `docs/releases/vX.Y.md` for `X.Y.0`
@@ -91,3 +97,25 @@ regenerate `audit.py`. A rerun may replace assets only when the existing release
 is still a draft targeting the exact same commit. Published releases, draft
 target mismatches, and orphaned tag-only states fail closed and require explicit
 maintainer recovery.
+
+## Signed Skill updates
+
+The manifest records the pinned engine version and digest alongside the
+bootstrap and MCP reader capabilities in this checkout. The reader may ship
+independently. Its version describes the adapter, not the Python SDK.
+For a new engine release, compare the manifest with the final tag and asset
+using `scripts/verify-release-artifact.py`. The draft workflow only handles the
+engine assets. To enable signed discovery, sign the exact checked manifest
+on a trusted maintainer machine using a separately managed release key:
+
+```bash
+ssh-keygen -Y sign -f "$RELEASE_SIGNING_KEY" -n api-relay-audit-release release-manifest.json
+ssh-keygen -Y verify -f release-signers -I api-relay-audit \
+  -n api-relay-audit-release -s release-manifest.json.sig < release-manifest.json
+```
+
+Check the public key fingerprint against a trusted copy before signing.
+Attach both `release-manifest.json` and `release-manifest.json.sig` to the
+corresponding approved GitHub release. Check the [bootstrap](skill-distribution.md#bootstrap-and-updates)
+against the published assets. Keep private keys outside the repository.
+Verify catalog updates separately from source checks.
