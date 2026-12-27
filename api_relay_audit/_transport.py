@@ -8,6 +8,7 @@ only centralize the low-level httpx/curl request mechanics.
 from contextlib import contextmanager
 import json
 import os
+import ssl
 import subprocess
 import tempfile
 from urllib.parse import urlparse
@@ -27,8 +28,34 @@ def curl_loopback_no_proxy_args(url: str) -> list:
     return []
 
 
+def validate_relay_url(url: str) -> None:
+    """Do not put secrets in URLs or send credentials over remote HTTP."""
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+        # Accessing .port rejects malformed ports.
+        _ = parsed.port
+    except ValueError:
+        raise ValueError("Invalid relay URL") from None
+    if (not host or parsed.username is not None or "?" in url or "#" in url
+            or "\\" in url or any(ord(c) <= 32 or ord(c) == 127 for c in url)
+            or (parsed.scheme != "https" and not (
+                parsed.scheme == "http" and host in LOOPBACK_HOSTS))):
+        raise ValueError("Use an HTTPS relay URL without credentials, query or fragment. "
+                         "Plain HTTP is limited to loopback.")
+
+
+def curl_args(url: str) -> list:
+    # -q must come first to ignore curlrc, including insecure and extra URLs.
+    # Treat ranges and braces as literals so only the requested URL is used.
+    return ["curl", "-q", "-sS", "--globoff", "--proto", "=http,https",
+            *curl_loopback_no_proxy_args(url), "--url", url]
+
+
 def curl_header_config(headers: dict) -> str:
     """Pass headers through curl config stdin, never through process argv."""
+    if any("\r" in str(part) or "\n" in str(part) for pair in headers.items() for part in pair):
+        raise ValueError("HTTP header contains a line break")
     return "\n".join(
         f"header = {json.dumps(f'{key}: {value}', ensure_ascii=False)}"
         for key, value in headers.items()
@@ -83,7 +110,7 @@ def curl_post_json(url: str, headers: dict, body: dict, timeout: int,
             json.dump(body, tmp)
             body_path = tmp.name
 
-        cmd = ["curl", "-sk", *curl_loopback_no_proxy_args(url), "-X", "POST", url,
+        cmd = [*curl_args(url), "-X", "POST",
                "--max-time", str(timeout), "--config", "-", "--data-binary", f"@{body_path}"]
         config = curl_header_config(headers)
         r = subprocess_module.run(cmd, capture_output=True, text=True, input=config,
@@ -95,6 +122,8 @@ def curl_post_json(url: str, headers: dict, body: dict, timeout: int,
             except OSError:
                 pass
 
+    if r.returncode == 60:
+        raise ssl.SSLCertVerificationError("TLS certificate verification failed")
     if r.returncode != 0:
         raise RuntimeError(f"curl failed: {r.stderr[:200]}")
     try:
@@ -120,7 +149,7 @@ def httpx_post_json(url: str, headers: dict, body: dict, timeout: int,
 def curl_get_json_data(url: str, headers: dict, timeout: int = 15,
                        subprocess_module=subprocess) -> list:
     """GET JSON through curl and return the top-level ``data`` list."""
-    cmd = ["curl", "-sk", *curl_loopback_no_proxy_args(url), url,
+    cmd = [*curl_args(url),
            "--max-time", str(timeout), "--config", "-"]
     config = curl_header_config(headers)
     r = subprocess_module.run(cmd, capture_output=True, text=True, input=config,
@@ -168,7 +197,7 @@ def curl_raw_request(method: str, url: str, headers: dict, body: bytes,
     all_headers = {**headers, "content-type": content_type}
     try:
         with curl_body_file(body) as body_path:
-            cmd = ["curl", "-sk", *curl_loopback_no_proxy_args(url), "-i", "-X", method, url,
+            cmd = [*curl_args(url), "-i", "-X", method,
                    "--max-time", str(timeout), "--config", "-",
                    "--data-binary", f"@{body_path}"]
             r = subprocess_module.run(

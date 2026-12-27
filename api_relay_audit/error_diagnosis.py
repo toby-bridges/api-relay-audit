@@ -173,7 +173,7 @@ def diagnose_error(error=None, status=None):
             "tls",
             "TLS/SSL connection failed.",
             "The relay certificate may be self-signed, expired, misconfigured, or blocked by the local trust store.",
-            "Retry once; the audit client may fall back to curl, but treat persistent TLS failures as operator-quality evidence.",
+            "Check the hostname and certificate chain. For a private CA configure SSL_CERT_FILE and CURL_CA_BUNDLE with a trusted PEM bundle.",
         )
     if "timed out" in text_lower or "timeout" in text_lower:
         return _diagnosis(

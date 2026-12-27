@@ -11,7 +11,7 @@ import tempfile
 
 REPO = "toby-bridges/api-relay-audit"
 RELEASES = f"https://github.com/{REPO}/releases"
-BOOTSTRAP_VERSION = "1.0.0"
+BOOTSTRAP_VERSION = "1.0.1"
 RELEASE_SIGNER = 'api-relay-audit namespaces="api-relay-audit-release" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEP6as6jgQCsLbNpKK6MmODcw38/HA44BwyH6uxBC+Bl'
 
 
@@ -21,11 +21,17 @@ def version(value):
     return tuple(map(int, value.split(".")))
 
 
+def helper_env():
+    env = os.environ.copy()
+    env.pop("API_RELAY_AUDIT_KEY", None)
+    return env
+
+
 def fetch(url):
     return subprocess.check_output([
         "curl", "-q", "-fsSL", "--proto", "=https", "--max-time", "45",
         "--max-filesize", "4194304", url,
-    ])
+    ], env=helper_env())
 
 
 def atomic_write(path, data):
@@ -50,7 +56,7 @@ def verified_manifest(raw, signature, signers):
         subprocess.run([
             "ssh-keygen", "-Y", "verify", "-f", signers, "-I", "api-relay-audit",
             "-n", "api-relay-audit-release", "-s", str(sig),
-        ], input=raw, stdout=subprocess.DEVNULL, check=True)
+        ], input=raw, stdout=subprocess.DEVNULL, check=True, env=helper_env())
     manifest = json.loads(raw)
     version(manifest["release"])
     if not re.fullmatch("[0-9a-f]{64}", manifest["engine"]["sha256"]):

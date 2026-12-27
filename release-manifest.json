@@ -1,7 +1,7 @@
 {
-  "bootstrap_version": "1.0.0",
+  "bootstrap_version": "1.0.1",
   "engine": {
-    "sha256": "6aa0255029353d17be72627d359138fcd9ca87d4eb5fee9661e991a19573ba44"
+    "sha256": "4a3eec2f96e21f8afc0ab4045c2efffbed02e061bbd4984a625903aa72669b18"
   },
   "format": 1,
   "mcp": {
@@ -12,7 +12,7 @@
   },
   "mcp_sha256": "aec51e102eb97eb27c7e159849f8a3d9c5767138280d7a7c8c08c683c80082f8",
   "min_bootstrap": "1.0.0",
-  "release": "2.6.0",
+  "release": "2.6.1",
   "report_schema": 1,
   "repository": "toby-bridges/api-relay-audit"
 }

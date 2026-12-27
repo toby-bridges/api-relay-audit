@@ -318,7 +318,8 @@ class TestCurlFallback:
 
         cmd = mock_run.call_args[0][0]
         assert cmd[0] == "curl"
-        assert "-sk" in cmd
+        assert cmd[:2] == ["curl", "-q"]
+        assert "--globoff" in cmd
         assert "https://relay.example.com/v1/messages" in cmd
         assert "--config" in cmd
         assert "-" in cmd
@@ -495,20 +496,14 @@ class TestAutoDetection:
         assert "error" in result
 
     @patch("api_relay_audit.client.httpx.post")
-    def test_ssl_error_triggers_curl_switch(self, mock_post, verbose_client):
+    def test_certificate_failure_does_not_switch_transport(self, mock_post, verbose_client):
         mock_post.side_effect = Exception("SSL: CERTIFICATE_VERIFY_FAILED")
-
         with patch("api_relay_audit.client.subprocess.run") as mock_run:
-            mock_run.return_value = MagicMock(
-                returncode=0,
-                stdout=json.dumps({
-                    "content": [{"text": "via curl"}],
-                    "usage": {"input_tokens": 1, "output_tokens": 1},
-                }),
-            )
             result = verbose_client.call([{"role": "user", "content": "hi"}])
-
-        assert verbose_client._use_curl is True
+        assert result["diagnosis"]["category"] == "tls"
+        assert not verbose_client._use_curl
+        mock_run.assert_not_called()
+        mock_post.assert_called_once()
 
     @patch("api_relay_audit.client.httpx.post")
     def test_exception_returns_error_with_time(self, mock_post, client):

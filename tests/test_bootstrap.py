@@ -155,3 +155,36 @@ def test_prepare_next_release_and_detect_drift(tmp_path):
         sync("--check", ok=False)
         sync()
         assert path.read_text() == original
+
+
+def test_quick_start_checks_bytes_before_execution(tmp_path):
+    if not shutil.which("bash"):
+        pytest.skip("Bash required for quick start")
+    text = (ROOT / "README.md").read_text()
+    recipes = [block.split("```")[0] for block in text.split("```bash\n")[1:]
+               if "AUDIT_SHA256=" in block.split("```")[0]]
+    assert len(recipes) == 2 and recipes[0] == recipes[1]
+    assert BASE["engine"]["sha256"] in recipes[0]
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\nfor dest do :; done\ncp "$HOME/fixture" "$dest"\n')
+    curl.chmod(0o700)
+    (tmp_path / "fixture").write_text('raise SystemExit("unverified engine ran")')
+    result = subprocess.run(["bash", "-c", recipes[0]], cwd=tmp_path,
+                            env=dict(os.environ, HOME=str(tmp_path), TMPDIR=str(tmp_path),
+                                     PATH=str(tmp_path) + os.pathsep + os.environ["PATH"]),
+                            text=True, capture_output=True)
+    assert result.returncode and "Engine digest mismatch" in result.stderr
+    assert "unverified engine ran" not in result.stderr
+
+
+def test_helper_processes_do_not_inherit_a_relay_key(tmp_path):
+    curl = tmp_path / "curl"
+    curl.write_text('#!/bin/sh\nif [ -n "$API_RELAY_AUDIT_KEY" ]; then exit 5; fi\necho fixture\n')
+    curl.chmod(0o700)
+    result = subprocess.run(
+        [sys.executable, "-I", str(ROOT / "scripts/bootstrap.py")],
+        env=dict(os.environ, HOME=str(tmp_path), API_RELAY_AUDIT_KEY="fixture",
+                 PATH=str(tmp_path) + os.pathsep + os.environ["PATH"]),
+        text=True, capture_output=True,
+    )
+    assert result.returncode and "Engine SHA-256 mismatch" in result.stderr

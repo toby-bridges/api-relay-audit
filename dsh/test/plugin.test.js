@@ -494,3 +494,16 @@ test('package metadata declares a prebuilt public npm bundle without install hoo
     }
   }
 })
+
+test('rejects unsafe relay URLs before requesting credentials', async () => {
+  const h = harness()
+  try {
+    for (const url of ['http://relay.example/v1', 'https://relay.example/v1?key=fixture', 'https://relay.example/#fixture']) {
+      await assert.rejects(resolveTarget(h.ctx, h.agent, {
+        url, model: 'claude-fixture', credentialRef: 'TEST_KEY',
+      }, h.invocation.signal), /require HTTPS|query or fragment/u)
+    }
+  } finally {
+    h.cleanup()
+  }
+})

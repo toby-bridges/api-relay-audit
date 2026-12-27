@@ -77,20 +77,30 @@ is sent only to the relay URL you choose.
 
 ## Quick Start
 
+Use this trusted release recipe in Bash. It verifies the download and shows
+help without contacting a relay. Run an audit only after checking the target.
+
 ```bash
-AUDIT_SCRIPT_REF=v2.6.0
-curl -fsSL "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o audit.py
-
-python audit.py --key <YOUR_KEY> --url <BASE_URL> --output report.md
-
-# Web3 / wallet users
-python audit.py --key <YOUR_KEY> --url <BASE_URL> --profile web3 --output report.md
+set -euo pipefail
+AUDIT_SCRIPT_REF=v2.6.1
+AUDIT_SHA256=4a3eec2f96e21f8afc0ab4045c2efffbed02e061bbd4984a625903aa72669b18
+AUDIT_DIR="$(mktemp -d)"
+curl -q -fsSL --proto '=https' "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o "$AUDIT_DIR/audit.py"
+python3 -I - "$AUDIT_DIR/audit.py" "$AUDIT_SHA256" <<'PY'
+import hashlib, pathlib, sys
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
+    raise SystemExit("Engine digest mismatch")
+PY
+python3 -I "$AUDIT_DIR/audit.py" --help
 ```
 
 See a public-safe fixture report: [sanitized audit report](./docs/examples/sanitized-audit-report.md).
-Pinned downloads require a published tag; a draft release alone does
-not guarantee availability. Use `master` as `AUDIT_SCRIPT_REF` only when
-intentionally testing unreleased changes.
+Use a trusted HTTPS endpoint without embedded credentials, query or fragment.
+Plain HTTP is restricted to localhost, 127.0.0.1 and ::1. Certificates must
+match the hostname and chain to a trusted CA. For private roots set
+`SSL_CERT_FILE` and `CURL_CA_BUNDLE` to an independently trusted PEM bundle.
+Configure `API_RELAY_AUDIT_KEY` and `API_RELAY_AUDIT_URL` privately. For a
+wallet-specific run add `--profile web3` to the command below.
 
 > If API Relay Audit helps you evaluate a relay before sending real traffic, [star the repository](https://github.com/toby-bridges/api-relay-audit) to follow new detector coverage and release-tested updates.
 
@@ -99,7 +109,7 @@ intentionally testing unreleased changes.
 v2.5.0 supports `--format json` for local automation:
 
 ```bash
-python audit.py --key-env API_RELAY_AUDIT_KEY --url <BASE_URL> --format json --output report.json
+python3 -I "$AUDIT_DIR/audit.py" --key-env API_RELAY_AUDIT_KEY --url "${API_RELAY_AUDIT_URL:?}" --format json --output "$AUDIT_DIR/report.json"
 ```
 
 Without `--output`, stdout contains one JSON document and progress goes to
@@ -158,14 +168,18 @@ Runtime profiles:
 The repository is also an installable `dsh-api-relay-audit` bundle for
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) Web and
 community TUI surfaces that use the official `@deepseek-ai/dsh-commands`
-registry. Pin an immutable commit or release tag:
+registry. From a trusted release checkout, verify the commit before installing
+into the intended profile.
 
 ```bash
-DSH_PLUGIN_REF=v2.6.0
-dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
+set -euo pipefail
+DSH_PLUGIN_REF=v2.6.1
+DSH_PLUGIN_COMMIT="$(git rev-parse --verify "refs/tags/${DSH_PLUGIN_REF}^{commit}")"
+test "$DSH_PLUGIN_COMMIT" = "$(git rev-parse HEAD)"
+dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
 
 # dsh-cc-tui and other compatible profile-based clients
-dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
+dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
 ```
 
 The command reuses the current DSH provider's `baseURL`, model, and credential
@@ -248,10 +262,10 @@ Community evidence is shape-checked by GitHub Actions, but publication still req
 
 | Metric | Current value |
 |---|---:|
-| Version | `v2.6.0` |
+| Version | `v2.6.1` |
 | Audit steps | 14 |
 | Risk matrix | 6D |
-| pytest collected tests | 922 |
+| pytest collected tests | 937 |
 | CLI flags | 23 |
 | Runtime profiles | `general`, `web3`, `full` |
 
@@ -381,13 +395,26 @@ to one behavior or document.
 ## 30 秒快速开始
 
 ```bash
-AUDIT_SCRIPT_REF=v2.6.0
-curl -fsSL "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o audit.py
+set -euo pipefail
+AUDIT_SCRIPT_REF=v2.6.1
+AUDIT_SHA256=4a3eec2f96e21f8afc0ab4045c2efffbed02e061bbd4984a625903aa72669b18
+AUDIT_DIR="$(mktemp -d)"
+curl -q -fsSL --proto '=https' "https://raw.githubusercontent.com/toby-bridges/api-relay-audit/${AUDIT_SCRIPT_REF}/audit.py" -o "$AUDIT_DIR/audit.py"
+python3 -I - "$AUDIT_DIR/audit.py" "$AUDIT_SHA256" <<'PY'
+import hashlib, pathlib, sys
+if hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest() != sys.argv[2]:
+    raise SystemExit("Engine digest mismatch")
+PY
+python3 -I "$AUDIT_DIR/audit.py" --help
+```
 
-python audit.py --key <YOUR_KEY> --url <BASE_URL> --output report.md
+上面的命令只校验下载并显示帮助。确认目标后，在同一个 Bash 会话中通过安全环境配置
+`API_RELAY_AUDIT_KEY` 和 `API_RELAY_AUDIT_URL`。远程中转必须使用 HTTPS，地址中不能
+包含凭据、查询或片段。仅本机回环地址允许 HTTP。私有 CA 需将 `SSL_CERT_FILE` 和
+`CURL_CA_BUNDLE` 指向独立取得的可信 PEM 文件。钱包场景可追加 `--profile web3`。
 
-# Web3 / 钱包用户
-python audit.py --key <YOUR_KEY> --url <BASE_URL> --profile web3 --output report.md
+```bash
+python3 -I "$AUDIT_DIR/audit.py" --key-env API_RELAY_AUDIT_KEY --url "${API_RELAY_AUDIT_URL:?}" --output "$AUDIT_DIR/report.md"
 ```
 
 v2.5.0 新增 `--format json`，适用于本地自动化；默认仍输出 Markdown。
@@ -404,13 +431,15 @@ JSON 包含完整证据，并非公开分享前已脱敏的报告。参见 [JSON
 ## DeepSeek Harness DSH Plugin
 
 本仓库同时提供 GitHub 可直装的 `dsh-api-relay-audit` bundle，支持官方 DSH
-Web，以及使用 `@deepseek-ai/dsh-commands` registry 的社区 TUI。安装时必须固定
-commit 或 release tag：
+Web，以及使用 `@deepseek-ai/dsh-commands` registry 的社区 TUI。在可信仓库检出目录中核对发布提交，再用完整提交哈希安装到目标配置。
 
 ```bash
-DSH_PLUGIN_REF=v2.6.0
-dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
-dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_REF}"
+set -euo pipefail
+DSH_PLUGIN_REF=v2.6.1
+DSH_PLUGIN_COMMIT="$(git rev-parse --verify "refs/tags/${DSH_PLUGIN_REF}^{commit}")"
+test "$DSH_PLUGIN_COMMIT" = "$(git rev-parse HEAD)"
+dsh plugin --profile web add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
+dsh plugin --profile cc-tui add "github:toby-bridges/api-relay-audit#${DSH_PLUGIN_COMMIT}"
 ```
 
 插件默认复用当前 DSH provider 的 `baseURL`、model 和 credential reference；
@@ -484,10 +513,10 @@ registry 分发与 release 验证以 DeepSeek Harness plugin 为主。
 
 | 指标 | 当前值 |
 |---|---:|
-| 版本 | `v2.6.0` |
+| 版本 | `v2.6.1` |
 | 审计步骤 | 14 |
 | 风险矩阵 | 6D |
-| pytest collected tests | 922 |
+| pytest collected tests | 937 |
 | CLI flags | 23 |
 | Runtime profiles | `general`, `web3`, `full` |
 

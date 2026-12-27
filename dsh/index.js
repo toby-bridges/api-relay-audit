@@ -214,6 +214,12 @@ function validateUrl(value) {
   if (url.username.length > 0 || url.password.length > 0) {
     throw new Error('relay URL must not contain embedded credentials')
   }
+  if (value.includes('?') || value.includes('#')) {
+    throw new Error('relay base URL must not contain a query or fragment')
+  }
+  if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('remote relay URLs require HTTPS')
+  }
   return value
 }
 
